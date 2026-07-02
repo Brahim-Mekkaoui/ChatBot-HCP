@@ -20,7 +20,6 @@
 * [Dépannage](#-dépannage)
 * [Déploiement Docker](#-déploiement-avec-docker)
 * [Contribution](#-contribuer)
-* [Licence](#-licence)
 * [Auteur](#-auteur)
 
 ---
@@ -125,8 +124,8 @@ L’application permet aux utilisateurs de consulter rapidement les publications
 ### 1. Cloner le dépôt
 
 ```bash
-git clone https://github.com/<username>/hcp-chatbot.git
-cd hcp-chatbot
+git clone https://github.com/Brahim-Mekkaoui/ChatBot-HCP
+cd ChatBot-HCP
 ```
 
 ### 2. Créer un environnement virtuel
@@ -337,19 +336,12 @@ git push origin feature/ma-fonctionnalite
 
 ---
 
-## 📝 Licence
-
-Distribué sous licence MIT.
-
----
-
 ## 👨‍💻 Auteur
 
 **Brahim Mekkaoui**
 
-* Étudiant en Ingénierie des Systèmes d'Information
+* Étudiant en Ingénierie des Connaissances et Sciences de Données 
 * École des Sciences de l'Information (ESI)
-* Stage HCP Agadir – Juillet 2025
 
 ---
 
