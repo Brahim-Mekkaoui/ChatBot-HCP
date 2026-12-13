@@ -1,131 +1,194 @@
 ﻿"""
-Vector Store - Avec fallback vers la version simple si chromadb n'est pas disponible
+Base vectorielle légère (NumPy) avec recherche hybride :
+similarité cosinus des embeddings + score lexical BM25.
+
+Le BM25 aide beaucoup pour les noms propres (communes, provinces) et les
+libellés exacts d'indicateurs, que les embeddings seuls retrouvent mal.
 """
 
-try:
-    import chromadb
-    from chromadb.config import Settings
-    CHROMADB_AVAILABLE = True
-    print("✅ ChromaDB disponible")
-except ImportError:
-    CHROMADB_AVAILABLE = False
-    print("⚠️ ChromaDB non disponible, utilisation de la version simple")
-    from src.vector_store_simple import SimpleVectorStore
-
-from typing import List, Dict, Any, Optional
-import uuid
+import json
 import logging
+import math
+import os
+import re
+import unicodedata
+import uuid
+from collections import Counter, defaultdict
+from typing import Any, Dict, List, Optional
+
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
+_STOPWORDS = {
+    "le", "la", "les", "de", "des", "du", "un", "une", "et", "ou", "au", "aux", "en", "a",
+    "pour", "par", "sur", "dans", "avec", "sans", "est", "sont", "quel", "quelle", "quels",
+    "quelles", "combien", "donne", "donner", "moi", "ce", "cette", "ces", "qui", "que", "quoi",
+    "il", "elle", "y", "l", "d", "s", "the", "of", "me", "nous", "vous", "je", "on", "plus",
+}
+
+
+def tokenize(text: str) -> List[str]:
+    text = unicodedata.normalize("NFKD", text.lower())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return [t for t in re.findall(r"[a-z0-9]+", text) if t not in _STOPWORDS and len(t) > 1]
+
+
 class VectorStore:
-    """Store vectoriel avec fallback automatique"""
-    
-    def __init__(self, persist_dir: str = "./chroma_db", collection_name: str = "hcp_documents"):
+    """Stockage en mémoire, persisté sur disque (embeddings .npy + documents .json)."""
+
+    def __init__(self, persist_dir: Optional[str] = None, collection_name: str = "hcp_documents"):
         self.persist_dir = persist_dir
         self.collection_name = collection_name
-        
-        if CHROMADB_AVAILABLE:
-            try:
-                self.client = chromadb.PersistentClient(
-                    path=persist_dir,
-                    settings=Settings(anonymized_telemetry=False)
-                )
-                
-                self.collection = self.client.get_or_create_collection(
-                    name=collection_name,
-                    metadata={"hnsw:space": "cosine"}
-                )
-                self._is_chromadb = True
-                logger.info(f"✅ ChromaDB initialisé: {collection_name}")
-                
-            except Exception as e:
-                logger.warning(f"⚠️ Erreur ChromaDB: {e}, utilisation de la version simple")
-                self._store = SimpleVectorStore(persist_dir, collection_name)
-                self._is_chromadb = False
+        self.texts: List[str] = []
+        self.metadatas: List[Dict[str, Any]] = []
+        self.ids: List[str] = []
+        self.embeddings = np.zeros((0, 0), dtype=np.float32)
+        self._bm25_ready = False
+        if persist_dir:
+            self.load()
+
+    # ------------------------------------------------------------ persistance
+    def _paths(self):
+        base = os.path.join(self.persist_dir, self.collection_name)
+        return base + "_embeddings.npy", base + "_documents.json"
+
+    def load(self) -> bool:
+        emb_path, doc_path = self._paths()
+        if not (os.path.exists(emb_path) and os.path.exists(doc_path)):
+            return False
+        try:
+            with open(doc_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            self.texts = data["texts"]
+            self.metadatas = data["metadatas"]
+            self.ids = data["ids"]
+            self.embeddings = np.load(emb_path).astype(np.float32)
+            self._bm25_ready = False
+            logger.info(f"Index chargé: {len(self.texts)} documents")
+            return True
+        except Exception as e:
+            logger.error(f"Index illisible ({e}), il sera reconstruit")
+            self.clear(save=False)
+            return False
+
+    def save(self):
+        if not self.persist_dir:
+            return
+        os.makedirs(self.persist_dir, exist_ok=True)
+        emb_path, doc_path = self._paths()
+        np.save(emb_path, self.embeddings.astype(np.float16))
+        with open(doc_path, "w", encoding="utf-8") as f:
+            json.dump({"texts": self.texts, "metadatas": self.metadatas, "ids": self.ids},
+                      f, ensure_ascii=False)
+
+    # ------------------------------------------------------------- écriture
+    def add_documents(self, texts: List[str], embeddings, metadatas: List[Dict[str, Any]],
+                      ids: Optional[List[str]] = None, save: bool = True):
+        if not texts:
+            return
+        vectors = np.asarray(embeddings, dtype=np.float32)
+        if ids is None:
+            ids = [str(uuid.uuid4()) for _ in texts]
+        if self.embeddings.size == 0:
+            self.embeddings = vectors
         else:
-            self._store = SimpleVectorStore(persist_dir, collection_name)
-            self._is_chromadb = False
-    
-    def add_documents(self, texts: List[str], embeddings: List[List[float]], 
-                      metadatas: List[Dict[str, Any]], ids: Optional[List[str]] = None):
-        if self._is_chromadb:
-            if ids is None:
-                ids = [str(uuid.uuid4()) for _ in range(len(texts))]
-            try:
-                self.collection.add(
-                    embeddings=embeddings,
-                    documents=texts,
-                    metadatas=metadatas,
-                    ids=ids
-                )
-                logger.info(f"✅ Ajouté {len(texts)} documents à ChromaDB")
-            except Exception as e:
-                logger.error(f"Erreur ChromaDB: {e}")
-        else:
-            self._store.add_documents(texts, embeddings, metadatas, ids)
-    
-    def search(self, query_embedding: List[float], top_k: int = 5, 
-               filter_metadata: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-        if self._is_chromadb:
-            try:
-                results = self.collection.query(
-                    query_embeddings=[query_embedding],
-                    n_results=top_k,
-                    where=filter_metadata
-                )
-                formatted_results = []
-                if results['ids'] and results['ids'][0]:
-                    for i in range(len(results['ids'][0])):
-                        formatted_results.append({
-                            'id': results['ids'][0][i],
-                            'text': results['documents'][0][i] if results['documents'] else "",
-                            'metadata': results['metadatas'][0][i] if results['metadatas'] else {},
-                            'distance': results['distances'][0][i] if results['distances'] else None
-                        })
-                return formatted_results
-            except Exception as e:
-                logger.error(f"Erreur recherche ChromaDB: {e}")
-                return []
-        else:
-            return self._store.search(query_embedding, top_k, filter_metadata)
-    
+            if vectors.shape[1] != self.embeddings.shape[1]:
+                raise ValueError("Dimension d'embedding différente de celle de l'index existant")
+            self.embeddings = np.vstack([self.embeddings, vectors])
+        self.texts.extend(texts)
+        self.metadatas.extend(metadatas)
+        self.ids.extend(ids)
+        self._bm25_ready = False
+        if save:
+            self.save()
+        logger.info(f"Ajouté {len(texts)} documents (total {len(self.texts)})")
+
+    def clear(self, save: bool = True):
+        self.texts, self.metadatas, self.ids = [], [], []
+        self.embeddings = np.zeros((0, 0), dtype=np.float32)
+        self._bm25_ready = False
+        if save:
+            self.save()
+
+    delete_collection = clear
+
+    # ------------------------------------------------------------- lecture
     def count(self) -> int:
-        if self._is_chromadb:
-            return self.collection.count()
-        else:
-            return self._store.count()
-    
+        return len(self.texts)
+
     def get_all(self) -> List[Dict[str, Any]]:
-        if self._is_chromadb:
-            try:
-                results = self.collection.get()
-                if not results['ids']:
-                    return []
-                docs = []
-                for i in range(len(results['ids'])):
-                    docs.append({
-                        'id': results['ids'][i],
-                        'text': results['documents'][i],
-                        'metadata': results['metadatas'][i]
-                    })
-                return docs
-            except Exception as e:
-                logger.error(f"Erreur: {e}")
-                return []
-        else:
-            return self._store.get_all()
-    
-    def delete_collection(self):
-        if self._is_chromadb:
-            try:
-                self.client.delete_collection(self.collection_name)
-                self.collection = self.client.create_collection(
-                    name=self.collection_name,
-                    metadata={"hnsw:space": "cosine"}
-                )
-                logger.info(f"Collection {self.collection_name} réinitialisée")
-            except Exception as e:
-                logger.error(f"Erreur: {e}")
-        else:
-            self._store.delete_collection()
+        return [
+            {"id": self.ids[i], "text": self.texts[i], "metadata": self.metadatas[i]}
+            for i in range(len(self.texts))
+        ]
+
+    # ---------------------------------------------------------------- BM25
+    def _build_bm25(self):
+        self._doc_tf = []
+        df = Counter()
+        lengths = []
+        for text in self.texts:
+            tf = Counter(tokenize(text))
+            self._doc_tf.append(tf)
+            df.update(tf.keys())
+            lengths.append(sum(tf.values()))
+        n = max(len(self.texts), 1)
+        self._idf = {t: math.log(1 + (n - f + 0.5) / (f + 0.5)) for t, f in df.items()}
+        self._lengths = np.array(lengths, dtype=np.float32)
+        self._avgdl = float(self._lengths.mean()) if lengths else 1.0
+        self._postings = defaultdict(list)
+        for i, tf in enumerate(self._doc_tf):
+            for t, c in tf.items():
+                self._postings[t].append((i, c))
+        self._bm25_ready = True
+
+    def _bm25_scores(self, query: str, k1: float = 1.2, b: float = 0.75) -> np.ndarray:
+        if not self._bm25_ready:
+            self._build_bm25()
+        scores = np.zeros(len(self.texts), dtype=np.float32)
+        for term in set(tokenize(query)):
+            idf = self._idf.get(term)
+            if idf is None:
+                continue
+            for i, c in self._postings[term]:
+                denom = c + k1 * (1 - b + b * self._lengths[i] / self._avgdl)
+                scores[i] += idf * c * (k1 + 1) / denom
+        return scores
+
+    # ------------------------------------------------------------ recherche
+    def search(self, query_embedding, top_k: int = 5, query_text: Optional[str] = None,
+               filter_metadata: Optional[Dict[str, Any]] = None,
+               semantic_weight: float = 0.5) -> List[Dict[str, Any]]:
+        if not self.texts:
+            return []
+        q = np.asarray(query_embedding, dtype=np.float32).reshape(-1)
+        cosine = self.embeddings @ q
+        scores = cosine.copy()
+        if query_text:
+            lexical = self._bm25_scores(query_text)
+            if lexical.max() > 0:
+                cos_n = (cosine - cosine.min()) / max(float(cosine.max() - cosine.min()), 1e-6)
+                lex_n = lexical / lexical.max()
+                scores = semantic_weight * cos_n + (1 - semantic_weight) * lex_n
+
+        if filter_metadata:
+            mask = np.array([
+                all(m.get(k) == v for k, v in filter_metadata.items()) for m in self.metadatas
+            ])
+            scores = np.where(mask, scores, -np.inf)
+
+        top_k = min(top_k, len(self.texts))
+        best = np.argpartition(-scores, top_k - 1)[:top_k]
+        best = best[np.argsort(-scores[best])]
+        return [
+            {
+                "id": self.ids[i],
+                "text": self.texts[i],
+                "metadata": self.metadatas[i],
+                "score": float(scores[i]),
+                "distance": float(1 - cosine[i]),
+            }
+            for i in best
+            if np.isfinite(scores[i])
+        ]

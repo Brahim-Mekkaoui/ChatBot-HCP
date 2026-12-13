@@ -1,6 +1,6 @@
 # 📊 Chatbot HCP – Assistant Statistique pour la Région Souss-Massa
 
-[![Streamlit](https://img.shields.io/badge/Streamlit-1.28.0-FF4B4B.svg?style=flat\&logo=streamlit)](https://streamlit.io)
+[![Streamlit](https://img.shields.io/badge/Streamlit-1.40+-FF4B4B.svg?style=flat\&logo=streamlit)](https://streamlit.io)
 [![Python](https://img.shields.io/badge/Python-3.10+-3776AB.svg?style=flat\&logo=python)](https://www.python.org)
 [![Groq](https://img.shields.io/badge/Groq-API-FF6B00.svg?style=flat)](https://console.groq.com)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -64,13 +64,13 @@ L’application permet aux utilisateurs de consulter rapidement les publications
 │        Moteur RAG           │
 ├──────────────┬──────────────┤
 │   Groq LLM   │ Embeddings   │
-│  Llama 3     │ MiniLM       │
+│  gpt-oss-120b│ MiniLM (ONNX)│
 └──────────────┴──────────────┘
                │
                ▼
 ┌─────────────────────────────┐
-│      Base Vectorielle       │
-│ ChromaDB / Vector Store     │
+│  Index hybride (NumPy)      │
+│  cosinus + BM25             │
 └──────────────┬──────────────┘
                │
                ▼
@@ -93,18 +93,23 @@ L’application permet aux utilisateurs de consulter rapidement les publications
 
 ### Backend
 
-| Technologie           | Version |
-| --------------------- | ------- |
-| Python                | 3.10+   |
-| Streamlit             | 1.28+   |
-| Groq API              | Latest  |
-| Sentence-Transformers | 2.3+    |
-| ChromaDB              | 0.4+    |
+| Technologie | Usage |
+| ----------- | ----- |
+| Python 3.11 – 3.14 | Langage |
+| Streamlit 1.40+ | Interface web |
+| Groq API (`openai/gpt-oss-120b`) | Génération des réponses |
+| FastEmbed (ONNX, `all-MiniLM-L6-v2`) | Embeddings, sans PyTorch |
+| NumPy | Index vectoriel + recherche lexicale BM25 |
 
 ### Data Processing
 
 | Technologie | Usage                   |
 | ----------- | ----------------------- |
+| Pandas      | Lecture des tableaux du RGPH (en-têtes multi-lignes) |
+| OpenPyXL    | Lecture Excel           |
+| PDFPlumber  | Extraction PDF          |
+
+----------- | ----------------------- |
 | Pandas      | Manipulation de données |
 | NumPy       | Calculs numériques      |
 | OpenPyXL    | Lecture Excel           |
@@ -155,11 +160,12 @@ pip install -r requirements.txt
 
 Créer un fichier `.env` :
 
+Copier `.env.example` en `.env` puis renseigner la clé :
+
 ```env
 GROQ_API_KEY=your_groq_api_key
-CHROMA_PERSIST_DIR=./chroma_db
-EMBEDDING_MODEL=all-MiniLM-L6-v2
-DEFAULT_LLM_MODEL=llama3-70b-8192
+DEFAULT_LLM_MODEL=openai/gpt-oss-120b
+EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
 ```
 
 ### 5. Lancer l'application
@@ -178,52 +184,44 @@ http://localhost:8501
 
 ## ⚙️ Configuration
 
-### Modèles d'embeddings recommandés
+### Données et index
 
-| Modèle                                | Dimensions | Multilingue |
-| ------------------------------------- | ---------- | ----------- |
-| all-MiniLM-L6-v2                      | 384        | ✅           |
-| paraphrase-multilingual-MiniLM-L12-v2 | 384        | ✅✅          |
-| multilingual-e5-small                 | 384        | ✅✅✅         |
+* Les fichiers de `data/raw` (Excel, PDF) sont lus automatiquement au démarrage.
+* Pour le fichier RGPH 2024, l'application garde le total national, les totaux des 12 régions
+  et tout le détail de la région Souss-Massa (préfectures, provinces, cercles, communes).
+  La région se change avec la variable `REGION`.
+* L'index est enregistré dans `data/index` (embeddings + manifeste). S'il correspond aux fichiers
+  et au modèle, il est rechargé tel quel ; sinon il est reconstruit automatiquement.
+  Après avoir ajouté un fichier dans `data/raw`, lancez l'application une fois en local puis
+  commitez `data/index` pour éviter le calcul au démarrage sur Streamlit Cloud.
 
-### Modèles LLM disponibles via Groq
+### Modèles LLM (Groq)
 
-| Modèle       | ID                 |
-| ------------ | ------------------ |
-| Llama 3 70B  | llama3-70b-8192    |
-| Llama 3 8B   | llama3-8b-8192     |
-| Mixtral 8x7B | mixtral-8x7b-32768 |
-| Gemma 2 9B   | gemma2-9b-it       |
+Par défaut : `openai/gpt-oss-120b`. Les anciens modèles (`llama3-70b-8192`, `llama-3.3-70b-versatile`,
+`mixtral`, `gemma`) ont été retirés par Groq et sont remplacés automatiquement.
+Autres choix possibles : `openai/gpt-oss-20b` (plus rapide). Liste à jour : https://console.groq.com/docs/models
 
 ---
 
 ## 📖 Utilisation
 
-### Étape 1 : Charger les données
+### Étape 1 : Données
 
-Depuis la barre latérale :
+Les données du RGPH 2024 sont déjà indexées. Pour ajouter des fichiers :
+**⚙️ Administration → 📤 Upload → 📥 Traiter et indexer les fichiers**.
 
-```text
-📥 Charger les données d'exemple
-```
+### Étape 2 : Poser des questions
 
-### Étape 2 : Indexer les documents
+Utilisez la zone de chat ou les exemples proposés.
 
-```text
-⚙️ Administration
-→ 📤 Upload
-→ 📥 Traiter et indexer les fichiers
-```
-
-### Étape 3 : Poser des questions
 
 Exemples :
 
 ```text
-Quel est le taux de chômage à Agadir ?
-Donne-moi la population de la région Souss-Massa.
-Quels sont les indicateurs économiques récents ?
-Compare le PIB des provinces.
+Quel est le taux de chômage dans la commune d'Agadir ?
+Donne-moi la population légale de la région Souss-Massa.
+Compare le taux d'analphabétisme entre Taroudant et Tata.
+Quelle est la taille moyenne des ménages ruraux à Tiznit ?
 ```
 
 ---
@@ -240,20 +238,22 @@ hcp-chatbot/
 ├── docker-compose.yml
 │
 ├── data/
-│   ├── raw/
-│   └── processed/
+│   ├── raw/          # fichiers sources (Excel, PDF)
+│   └── index/        # index pré-calculé (embeddings + textes)
 │
 ├── src/
 │   ├── config.py
 │   ├── data_loader.py
 │   ├── data_processor.py
 │   ├── embeddings.py
+│   ├── indexer.py
 │   ├── vector_store.py
 │   ├── rag_engine.py
 │   └── utils.py
 │
-├── streamlit/
-│   └── pages/
+├── .streamlit/
+│   ├── config.toml
+│   └── secrets.toml.example
 │
 ├── tests/
 └── docs/
@@ -263,13 +263,9 @@ hcp-chatbot/
 
 ## 🔧 Dépannage
 
-### Erreur ChromaDB
+### Erreur API Groq 404 (model not found)
 
-```text
-ModuleNotFoundError: No module named 'chromadb'
-```
-
-Solution : l'application bascule automatiquement vers un stockage vectoriel simplifié.
+Le modèle demandé a été retiré par Groq : mettez `DEFAULT_LLM_MODEL=openai/gpt-oss-120b`.
 
 ### Clé API absente
 
@@ -277,15 +273,22 @@ Solution : l'application bascule automatiquement vers un stockage vectoriel simp
 GROQ_API_KEY non définie
 ```
 
-Vérifiez votre fichier `.env`.
+Vérifiez votre fichier `.env` (local) ou les *Secrets* de l'application (Streamlit Cloud).
 
-### Performance lente
+---
 
-Utilisez le modèle :
+## ☁️ Déploiement sur Streamlit Community Cloud
 
-```env
-EMBEDDING_MODEL=all-MiniLM-L6-v2
+1. Pousser le dépôt sur GitHub (le dossier `data/index` doit être commité).
+2. Aller sur https://share.streamlit.io → **Create app** → **Deploy a public app from GitHub**.
+3. Choisir le dépôt `Brahim-Mekkaoui/ChatBot-HCP`, la branche `main` et le fichier `app.py`.
+4. Dans **Advanced settings** : Python 3.12 (recommandé) et, dans **Secrets** :
+
+```toml
+GROQ_API_KEY = "votre_cle_groq"
 ```
+
+5. Cliquer sur **Deploy**. Le premier démarrage télécharge le modèle d'embeddings (~90 Mo).
 
 ---
 

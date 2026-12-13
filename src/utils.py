@@ -53,13 +53,12 @@ def clean_text(text: str) -> str:
     Returns:
         Texte nettoyé
     """
-    # Supprimer les espaces multiples
-    text = re.sub(r'\s+', ' ', text)
-    
-    # Supprimer les caractères non imprimables
-    text = ''.join(char for char in text if char.isprintable() or char.isspace())
-    
-    return text.strip()
+    # Supprimer les caractères non imprimables (on garde les retours à la ligne)
+    text = ''.join(char for char in text if char.isprintable() or char == '\n')
+
+    # Supprimer les espaces multiples, ligne par ligne
+    lines = [re.sub(r'\s+', ' ', line).strip() for line in text.split('\n')]
+    return '\n'.join(line for line in lines if line)
 
 def format_response(response: str, sources: List[Dict[str, Any]]) -> str:
     """

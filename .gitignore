@@ -6,6 +6,7 @@ __pycache__/
 .Python
 env/
 venv/
+.venv/
 ENV/
 build/
 develop-eggs/
@@ -32,8 +33,11 @@ wheels/
 *.swp
 *.swo
 
-# ChromaDB
+# Anciennes bases / caches
 chroma_db/
+test_chroma/
+.model_cache/
+.pytest_cache/
 
 # Data
 data/processed/
@@ -43,5 +47,5 @@ data/processed/
 .DS_Store
 Thumbs.db
 
-# Streamlit
-.streamlit/
+# Streamlit (les secrets ne doivent jamais être commités)
+.streamlit/secrets.toml

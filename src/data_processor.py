@@ -1,5 +1,4 @@
 from typing import List, Dict, Any
-import pandas as pd
 import re
 from src.utils import chunk_text, clean_text
 

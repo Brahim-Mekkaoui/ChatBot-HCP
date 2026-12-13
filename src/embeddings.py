@@ -1,69 +1,39 @@
-import numpy as np
-from sentence_transformers import SentenceTransformer
-from typing import List, Union
+"""
+Génération d'embeddings avec FastEmbed (ONNX, sans PyTorch) :
+léger, rapide sur CPU et compatible avec Streamlit Community Cloud.
+"""
+
 import logging
+from typing import List, Optional, Union
+
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
+# Les anciens noms courts du README restent acceptés
+_ALIASES = {
+    "all-MiniLM-L6-v2": "sentence-transformers/all-MiniLM-L6-v2",
+    "paraphrase-multilingual-MiniLM-L12-v2": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+}
+
+
 class EmbeddingGenerator:
-    """Générateur d'embeddings pour les textes"""
-    
-    def __init__(self, model_name: str = "all-MiniLM-L6-v2"):
-        """
-        Initialise le modèle d'embeddings
-        
-        Args:
-            model_name: Nom du modèle Sentence Transformers
-        """
-        logger.info(f"Chargement du modèle d'embeddings: {model_name}")
-        
-        try:
-            self.model = SentenceTransformer(model_name)
-            self.dimension = self.model.get_sentence_embedding_dimension()
-            logger.info(f"Modèle chargé, dimension: {self.dimension}")
-        except Exception as e:
-            logger.error(f"Erreur lors du chargement du modèle: {e}")
-            raise
-    
-    def encode(self, texts: Union[str, List[str]]) -> np.ndarray:
-        """
-        Encode les textes en embeddings
-        
-        Args:
-            texts: Texte unique ou liste de textes
-            
-        Returns:
-            Tableau numpy des embeddings
-        """
+    """Générateur d'embeddings normalisés pour les textes"""
+
+    def __init__(self, model_name: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+                 cache_dir: Optional[str] = None):
+        from fastembed import TextEmbedding
+
+        self.model_name = _ALIASES.get(model_name, model_name)
+        logger.info(f"Chargement du modèle d'embeddings: {self.model_name}")
+        self.model = TextEmbedding(model_name=self.model_name, cache_dir=cache_dir)
+        self.dimension = int(self.encode("test").shape[1])
+        logger.info(f"Modèle chargé, dimension: {self.dimension}")
+
+    def encode(self, texts: Union[str, List[str]], batch_size: int = 64) -> np.ndarray:
         if isinstance(texts, str):
             texts = [texts]
-        
-        # Normalisation pour de meilleures performances
-        embeddings = self.model.encode(
-            texts,
-            convert_to_numpy=True,
-            normalize_embeddings=True,
-            show_progress_bar=False
-        )
-        
-        return embeddings
-    
-    def batch_encode(self, texts: List[str], batch_size: int = 32) -> np.ndarray:
-        """
-        Encode les textes par lots
-        
-        Args:
-            texts: Liste de textes
-            batch_size: Taille des lots
-            
-        Returns:
-            Tableau numpy des embeddings
-        """
-        all_embeddings = []
-        
-        for i in range(0, len(texts), batch_size):
-            batch = texts[i:i + batch_size]
-            embeddings = self.encode(batch)
-            all_embeddings.append(embeddings)
-        
-        return np.vstack(all_embeddings)
+        vectors = np.array(list(self.model.embed(texts, batch_size=batch_size)), dtype=np.float32)
+        norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        return vectors / norms
