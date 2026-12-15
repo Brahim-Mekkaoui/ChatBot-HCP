@@ -3,7 +3,10 @@
 [![Streamlit](https://img.shields.io/badge/Streamlit-1.28.0-FF4B4B.svg?style=flat\&logo=streamlit)](https://streamlit.io)
 [![Python](https://img.shields.io/badge/Python-3.10+-3776AB.svg?style=flat\&logo=python)](https://www.python.org)
 [![Groq](https://img.shields.io/badge/Groq-API-FF6B00.svg?style=flat)](https://console.groq.com)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+**En bref :** assistant de questions-réponses (RAG) sur les publications et indicateurs du HCP pour la région Souss-Massa. Les documents Excel et PDF sont découpés, transformés en vecteurs et rangés dans ChromaDB ; à chaque question, les passages les plus proches sont envoyés à un LLM (Llama 3.3 70B via Groq), qui répond en citant ces passages. Réalisé pendant mon stage au HCP Agadir (juillet 2025).
+
+**In short (EN):** a retrieval-augmented chatbot over regional statistics published by Morocco's planning agency (HCP), built during a summer internship. Documents are chunked, embedded with a multilingual sentence-transformer, stored in ChromaDB, and the top passages are passed to Llama 3.3 70B on Groq.
 
 ---
 
@@ -158,8 +161,8 @@ Créer un fichier `.env` :
 ```env
 GROQ_API_KEY=your_groq_api_key
 CHROMA_PERSIST_DIR=./chroma_db
-EMBEDDING_MODEL=all-MiniLM-L6-v2
-DEFAULT_LLM_MODEL=llama3-70b-8192
+EMBEDDING_MODEL=paraphrase-multilingual-MiniLM-L12-v2
+DEFAULT_LLM_MODEL=llama-3.3-70b-versatile
 ```
 
 ### 5. Lancer l'application
@@ -182,7 +185,7 @@ http://localhost:8501
 
 | Modèle                                | Dimensions | Multilingue |
 | ------------------------------------- | ---------- | ----------- |
-| all-MiniLM-L6-v2                      | 384        | ✅           |
+| all-MiniLM-L6-v2                      | 384        | ❌ (anglais) |
 | paraphrase-multilingual-MiniLM-L12-v2 | 384        | ✅✅          |
 | multilingual-e5-small                 | 384        | ✅✅✅         |
 
@@ -190,10 +193,10 @@ http://localhost:8501
 
 | Modèle       | ID                 |
 | ------------ | ------------------ |
-| Llama 3 70B  | llama3-70b-8192    |
-| Llama 3 8B   | llama3-8b-8192     |
-| Mixtral 8x7B | mixtral-8x7b-32768 |
-| Gemma 2 9B   | gemma2-9b-it       |
+| Llama 3.3 70B (par défaut) | llama-3.3-70b-versatile |
+| Llama 3.1 8B (plus rapide) | llama-3.1-8b-instant    |
+
+Les documents étant en français, le modèle d'embeddings par défaut est `paraphrase-multilingual-MiniLM-L12-v2` (`all-MiniLM-L6-v2` est entraîné sur de l'anglais). Après un changement de modèle d'embeddings, il faut vider la collection depuis la page Administration et réindexer les documents.
 
 ---
 
@@ -333,6 +336,13 @@ git push origin feature/ma-fonctionnalite
 ```
 
 5. Ouvrir une Pull Request
+
+---
+
+## ⚠️ Limites connues
+
+* Pas encore de jeu de questions de référence : la qualité des réponses n'est pas mesurée par un score.
+* Les réponses dépendent de la qualité de l'extraction des tableaux Excel et PDF.
 
 ---
 

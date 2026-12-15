@@ -19,8 +19,8 @@ class Config:
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     
     # Modèles
-    EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
-    DEFAULT_LLM_MODEL = os.getenv("DEFAULT_LLM_MODEL", "llama3-70b-8192")
+    EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "paraphrase-multilingual-MiniLM-L12-v2")
+    DEFAULT_LLM_MODEL = os.getenv("DEFAULT_LLM_MODEL", "llama-3.3-70b-versatile")
     
     # ChromaDB
     CHROMA_PERSIST_DIR = os.getenv("CHROMA_PERSIST_DIR", "./chroma_db")
