@@ -129,7 +129,7 @@ if st.session_state.page == "Chat":
             st.markdown(message["content"])
             show_sources(message.get("sources"))
 
-    prompt = st.chat_input("Posez votre question sur les statistiques...")
+    prompt = st.chat_input("Posez votre question sur les statistiques...") or st.session_state.pop("pending", None)
 
     if not st.session_state.messages and not prompt:
         st.markdown("**Exemples de questions :**")
@@ -139,7 +139,6 @@ if st.session_state.page == "Chat":
                 st.session_state.pending = example
                 st.rerun()
 
-    prompt = prompt or st.session_state.pop("pending", None)
     if prompt:
         history = [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages]
         st.session_state.messages.append({"role": "user", "content": prompt})

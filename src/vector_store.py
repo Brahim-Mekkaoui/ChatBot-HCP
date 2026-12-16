@@ -159,7 +159,8 @@ class VectorStore:
     # ------------------------------------------------------------ recherche
     def search(self, query_embedding, top_k: int = 5, query_text: Optional[str] = None,
                filter_metadata: Optional[Dict[str, Any]] = None,
-               semantic_weight: float = 0.5) -> List[Dict[str, Any]]:
+               semantic_weight: float = 0.5,
+               candidate_mask: Optional[np.ndarray] = None) -> List[Dict[str, Any]]:
         if not self.texts:
             return []
         q = np.asarray(query_embedding, dtype=np.float32).reshape(-1)
@@ -171,6 +172,9 @@ class VectorStore:
                 cos_n = (cosine - cosine.min()) / max(float(cosine.max() - cosine.min()), 1e-6)
                 lex_n = lexical / lexical.max()
                 scores = semantic_weight * cos_n + (1 - semantic_weight) * lex_n
+
+        if candidate_mask is not None and candidate_mask.any():
+            scores = np.where(candidate_mask, scores, -np.inf)
 
         if filter_metadata:
             mask = np.array([

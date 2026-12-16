@@ -2,6 +2,7 @@
 Moteur RAG : recherche hybride dans l'index puis génération de la réponse avec l'API Groq.
 """
 
+import difflib
 import logging
 import time
 from typing import Any, Dict, List, Optional
@@ -10,7 +11,20 @@ import httpx
 
 from src.config import Config
 from src.embeddings import EmbeddingGenerator
-from src.vector_store import VectorStore
+from src.vector_store import VectorStore, tokenize
+
+import numpy as np
+
+# Mots qui désignent un type de territoire (et non son nom)
+_UNIT_WORDS = {
+    "commune": "commune", "communes": "commune",
+    "province": "province", "provinces": "province",
+    "prefecture": "préfecture", "prefectures": "préfecture",
+    "cercle": "cercle", "cercles": "cercle",
+    "region": "région", "regions": "région", "regional": "région",
+    "arrondissement": "arrondissement", "national": "national", "maroc": "national",
+}
+_NAME_STOP = set(_UNIT_WORDS) | {"dont", "centre", "urbain", "ensemble", "territoire", "royaume"}
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +56,67 @@ class RAGEngine:
             timeout=90.0,
         )
 
+    # ----------------------------------------------------------- territoires
+    def _territory_index(self):
+        if getattr(self, "_territories_for", None) is self.vector_store and \
+                getattr(self, "_territories_count", -1) == self.vector_store.count():
+            return self._territories
+        names = {}
+        for m in self.vector_store.metadatas:
+            name = m.get("territoire")
+            if name and name not in names:
+                key = [t for t in tokenize(name) if t not in _NAME_STOP]
+                if m.get("niveau") == "national":
+                    key = ["national"]
+                if key:
+                    names[name] = (set(key), m.get("niveau", ""))
+        self._territories = names
+        self._territories_for = self.vector_store
+        self._territories_count = self.vector_store.count()
+        return names
+
+    def _match_territories(self, query: str) -> List[str]:
+        """Territoires dont tout le nom figure dans la question (ex. « Tiznit », « Agadir »)."""
+        tokens = set(tokenize(query))
+        if tokens & {"maroc", "marocain", "marocaine", "royaume", "pays"}:
+            tokens.add("national")
+        index = self._territory_index()
+
+        def has(word: str) -> bool:
+            # Tolère les variantes d'orthographe (Taroudant / Taroudannt, Inzegane / Inezgane)
+            if word in tokens:
+                return True
+            return len(word) >= 5 and any(
+                len(t) >= 5 and difflib.SequenceMatcher(None, word, t).ratio() >= 0.85 for t in tokens
+            )
+
+        matched = {name: lvl for name, (key, lvl) in index.items() if all(has(w) for w in key)}
+        if not matched:  # nom composé cité en partie (« Chtouka », « Ida Ou Tanane »)
+            matched = {name: lvl for name, (key, lvl) in index.items()
+                       if any(has(w) for w in key if len(w) >= 5)}
+        # Garder les noms les plus précis (« Agadir Ida Ou Tanane » plutôt que « Agadir »)
+        specific = {
+            n: lvl for n, lvl in matched.items()
+            if not any(self._territories[n][0] < self._territories[o][0] for o in matched)
+        }
+        wanted = {lvl for w, lvl in _UNIT_WORDS.items() if w in tokens}
+        typed = [n for n, lvl in specific.items() if lvl in wanted]
+        if typed:
+            return typed
+        if wanted:  # type demandé mais nom moins précis : on garde aussi les noms plus courts
+            typed = [n for n, lvl in matched.items() if lvl in wanted]
+            if typed:
+                return typed
+        # Sans type précisé : pour un même nom, garder le niveau le plus large (province avant commune)
+        rank = {"région": 0, "préfecture": 1, "province": 1, "commune": 2, "cercle": 3,
+                "arrondissement": 4, "centre urbain": 5}
+        best = {}
+        for n, lvl in specific.items():
+            key = frozenset(self._territories[n][0])
+            if key not in best or rank.get(lvl, 9) < rank.get(specific[best[key]], 9):
+                best[key] = n
+        return list(best.values())
+
     # ---------------------------------------------------------------- search
     def retrieve(self, question: str, history: Optional[List[Dict[str, str]]] = None,
                  top_k: Optional[int] = None) -> List[Dict[str, Any]]:
@@ -52,7 +127,45 @@ class RAGEngine:
             if previous:
                 query = f"{previous[-1]} {question}"
         embedding = self.embedding_model.encode(query)[0]
-        return self.vector_store.search(embedding, top_k=top_k or self.top_k, query_text=query)
+        k = top_k or self.top_k
+
+        # Le territoire cité dans la question courante l'emporte sur celui de la question précédente
+        territories = self._match_territories(question) or self._match_territories(query)
+        if not territories:
+            return self.vector_store.search(embedding, top_k=k, query_text=query)
+
+        # Recherche restreinte aux territoires cités, en privilégiant le milieu « Ensemble »
+        # sauf si la question parle d'urbain ou de rural
+        tokens = set(tokenize(query))
+        wanted = set(territories)
+        milieu_words = tokens & {"urbain", "urbaine", "urbains", "rural", "rurale", "ruraux", "ville", "campagne"}
+        metas = self.vector_store.metadatas
+        mask = np.array([m.get("territoire") in wanted for m in metas])
+        if not milieu_words:
+            ensemble = np.array([m.get("sheet") in ("Population", "Ménages") for m in metas])
+            if (mask & ensemble).any():
+                mask &= ensemble
+        # Le nom du territoire n'aide plus à classer : on cherche sur l'indicateur
+        name_tokens = set().union(*(self._territories[t][0] for t in territories))
+        topic = " ".join(
+            t for t in tokenize(query)
+            if t not in _UNIT_WORDS and not any(
+                t == n or difflib.SequenceMatcher(None, t, n).ratio() >= 0.85 for n in name_tokens)
+        )
+        per_territory = max(3, k // len(territories))
+        results = self.vector_store.search(
+            embedding, top_k=min(per_territory * len(territories), 4 * k),
+            query_text=topic or query, candidate_mask=mask,
+        )
+        if len(territories) > 1:  # garantir chaque territoire cité (comparaisons)
+            picked = []
+            for t in territories:
+                picked += [r for r in results if r["metadata"].get("territoire") == t][:per_territory]
+            results = picked
+        # Ajouter les définitions utiles
+        extra = self.vector_store.search(embedding, top_k=2, query_text=query,
+                                         filter_metadata={"type": "excel_texte"})
+        return results + extra
 
     @staticmethod
     def _build_context(results: List[Dict[str, Any]]) -> str:

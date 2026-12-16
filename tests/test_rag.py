@@ -63,3 +63,19 @@ class _FakeEmbedder:
 def test_engine_without_key_returns_message(tmp_path):
     engine = RAGEngine(VectorStore(), _FakeEmbedder(), api_key="")
     assert "GROQ_API_KEY" in engine.ask("test")["answer"]
+
+
+def test_territory_matching_tolerates_spelling():
+    store = VectorStore()
+    metas = [
+        {"territoire": "Province de Taroudannt", "niveau": "province", "sheet": "Population"},
+        {"territoire": "Commune de Taroudannt", "niveau": "commune", "sheet": "Population"},
+        {"territoire": "Province de Tata", "niveau": "province", "sheet": "Population"},
+        {"territoire": "Ensemble du territoire national", "niveau": "national", "sheet": "Population"},
+    ]
+    store.add_documents([m["territoire"] for m in metas], np.ones((4, 2)), metas, save=False)
+    engine = RAGEngine(store, _FakeEmbedder(), api_key="x")
+    assert set(engine._match_territories("Compare Taroudant et Tata")) == {
+        "Province de Taroudannt", "Province de Tata"}
+    assert engine._match_territories("la commune de Taroudant") == ["Commune de Taroudannt"]
+    assert engine._match_territories("population du Maroc") == ["Ensemble du territoire national"]
