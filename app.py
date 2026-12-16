@@ -23,6 +23,9 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
+# À incrémenter quand le code du moteur change (sinon Streamlit garde l'ancien en cache)
+ENGINE_VERSION = "2"
+
 EXAMPLES = [
     "Quelle est la population légale de la région Souss-Massa ?",
     "Quel est le taux de chômage dans la province de Tiznit ?",
@@ -43,7 +46,8 @@ def get_store():
 
 
 @st.cache_resource
-def get_engine() -> RAGEngine:
+def get_engine(version: str = ENGINE_VERSION) -> RAGEngine:
+    # La version force la création d'un nouveau moteur après une mise à jour du code
     return RAGEngine(vector_store=get_store(), embedding_model=get_embedder())
 
 
@@ -72,7 +76,7 @@ def show_sources(sources):
 
 
 try:
-    engine = get_engine()
+    engine = get_engine(ENGINE_VERSION)
     init_error = None
 except Exception as e:  # le modèle ou l'index n'a pas pu être chargé
     engine, init_error = None, e
