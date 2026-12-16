@@ -53,7 +53,7 @@ class Config:
 
     # Modèles
     EMBEDDING_MODEL = _get_setting(
-        "EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
+        "EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     )
     DEFAULT_LLM_MODEL = _resolve_llm(_get_setting("DEFAULT_LLM_MODEL", DEFAULT_LLM))
 

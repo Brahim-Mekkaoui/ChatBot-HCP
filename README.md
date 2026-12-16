@@ -3,7 +3,10 @@
 [![Streamlit](https://img.shields.io/badge/Streamlit-1.40+-FF4B4B.svg?style=flat\&logo=streamlit)](https://streamlit.io)
 [![Python](https://img.shields.io/badge/Python-3.10+-3776AB.svg?style=flat\&logo=python)](https://www.python.org)
 [![Groq](https://img.shields.io/badge/Groq-API-FF6B00.svg?style=flat)](https://console.groq.com)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+**En bref :** assistant de questions-réponses (RAG) sur les publications et indicateurs du HCP pour la région Souss-Massa. Les documents Excel et PDF sont découpés, transformés en vecteurs (FastEmbed) et rangés dans un index local (recherche hybride cosinus + BM25) ; à chaque question, les passages les plus proches sont envoyés à un LLM (GPT-OSS 120B via Groq), qui répond en citant ces passages. Réalisé pendant mon stage au HCP Agadir (juillet 2025).
+
+**In short (EN):** a retrieval-augmented chatbot over regional statistics published by Morocco's planning agency (HCP), built during a summer internship. Documents are chunked, embedded with a multilingual sentence-transformer, stored in a local hybrid (cosine + BM25) index, and the top passages are passed to GPT-OSS 120B on Groq.
 
 ---
 
@@ -158,14 +161,12 @@ pip install -r requirements.txt
 
 ### 4. Configurer l'application
 
-Créer un fichier `.env` :
-
 Copier `.env.example` en `.env` puis renseigner la clé :
 
 ```env
 GROQ_API_KEY=your_groq_api_key
 DEFAULT_LLM_MODEL=openai/gpt-oss-120b
-EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
+EMBEDDING_MODEL=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
 ```
 
 ### 5. Lancer l'application
@@ -194,6 +195,17 @@ http://localhost:8501
   et au modèle, il est rechargé tel quel ; sinon il est reconstruit automatiquement.
   Après avoir ajouté un fichier dans `data/raw`, lancez l'application une fois en local puis
   commitez `data/index` pour éviter le calcul au démarrage sur Streamlit Cloud.
+
+### Modèle d'embeddings
+
+Par défaut : `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (via FastEmbed), car les documents sont en français.
+
+| Modèle                                | Dimensions | Multilingue |
+| ------------------------------------- | ---------- | ----------- |
+| all-MiniLM-L6-v2                      | 384        | ❌ (anglais) |
+| paraphrase-multilingual-MiniLM-L12-v2 | 384        | ✅           |
+
+Après un changement de modèle (variable `EMBEDDING_MODEL`), l'index de `data/index` est reconstruit automatiquement au démarrage ; recommitez-le ensuite.
 
 ### Modèles LLM (Groq)
 
@@ -336,6 +348,13 @@ git push origin feature/ma-fonctionnalite
 ```
 
 5. Ouvrir une Pull Request
+
+---
+
+## ⚠️ Limites connues
+
+* Pas encore de jeu de questions de référence : la qualité des réponses n'est pas mesurée par un score.
+* Les réponses dépendent de la qualité de l'extraction des tableaux Excel et PDF.
 
 ---
 
